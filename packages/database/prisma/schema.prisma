@@ -1,0 +1,937 @@
+// =============================================================================
+// EDL Application - Prisma Schema
+// Complete data model for État des Lieux (Property Inspection) system
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum EdlType {
+  ENTRY
+  EXIT
+}
+
+enum EdlStatus {
+  DRAFT
+  IN_PROGRESS
+  READY_TO_SIGN
+  SIGNED_PARTIAL
+  SIGNED_COMPLETE
+  LOCKED
+  ARCHIVED
+  CANCELLED
+}
+
+enum PartyRole {
+  TENANT
+  CO_TENANT
+  GUARANTOR
+  OWNER
+  MANAGER
+  WITNESS
+}
+
+enum PartyPresence {
+  PRESENT
+  ABSENT
+  REPRESENTED
+}
+
+enum Civility {
+  MR
+  MS
+  MRS
+  OTHER
+}
+
+enum PropertyType {
+  STUDIO
+  T1
+  T2
+  T3
+  T4
+  T5_PLUS
+  HOUSE
+  DUPLEX
+  OTHER
+}
+
+enum HeatingType {
+  INDIVIDUAL_ELECTRIC
+  INDIVIDUAL_GAS
+  COLLECTIVE
+  HEAT_PUMP
+  FUEL_OIL
+  OTHER
+}
+
+enum HotWaterType {
+  INDIVIDUAL_ELECTRIC
+  INDIVIDUAL_GAS
+  COLLECTIVE
+  OTHER
+}
+
+enum MeterType {
+  COLD_WATER
+  HOT_WATER
+  ELECTRICITY
+  GAS
+  COLLECTIVE_HEATING
+  OTHER
+}
+
+enum AccessDeviceType {
+  DOOR_KEY
+  MAILBOX_KEY
+  CELLAR_KEY
+  BADGE
+  REMOTE
+  INTERCOM
+  PARKING_GATE
+  OTHER
+}
+
+enum RoomType {
+  ENTRANCE
+  LIVING_ROOM
+  KITCHEN
+  BEDROOM
+  BATHROOM
+  TOILET
+  CORRIDOR
+  CELLAR
+  PARKING
+  GARAGE
+  BALCONY
+  TERRACE
+  GARDEN
+  BIKE_ROOM
+  LAUNDRY
+  STORAGE
+  DRESSING
+  OTHER
+}
+
+enum ElementType {
+  FLOOR
+  WALLS
+  CEILING
+  WINDOWS
+  DOORS
+  SHUTTERS
+  BLINDS
+  ELECTRICITY
+  HEATING
+  VENTILATION
+  PLUMBING
+  FURNITURE
+  APPLIANCES
+  CLEANLINESS
+  OTHER
+}
+
+enum ConditionRating {
+  VERY_GOOD
+  GOOD
+  FAIR
+  POOR
+  VERY_POOR
+  NOT_APPLICABLE
+}
+
+enum DefectType {
+  STAIN
+  CRACK
+  HOLE
+  BREAKAGE
+  HUMIDITY
+  MOLD
+  SCRATCH
+  WEAR
+  BURN
+  DISCOLORATION
+  MISSING
+  MALFUNCTION
+  OTHER
+}
+
+enum DefectSeverity {
+  MINOR
+  MODERATE
+  MAJOR
+}
+
+enum DefectResponsibility {
+  NORMAL_WEAR
+  TENANT
+  OWNER
+  UNDETERMINED
+  PRE_EXISTING
+}
+
+enum DefectCategory {
+  AESTHETIC
+  FUNCTIONAL
+  SECURITY
+}
+
+enum SignatureType {
+  CANVAS
+  E_SIGNATURE
+  PAPER
+}
+
+enum DocumentType {
+  EDL_REPORT
+  PHOTO_ANNEX
+  COMPARISON_REPORT
+  SIGNED_DOCUMENT
+}
+
+enum MediaCategory {
+  ROOM_PHOTO
+  DEFECT_PHOTO
+  METER_PHOTO
+  KEY_PHOTO
+  GENERAL_PHOTO
+  SIGNATURE
+  DOCUMENT
+}
+
+enum AuditAction {
+  CREATED
+  UPDATED
+  STATUS_CHANGED
+  SIGNED
+  LOCKED
+  MEDIA_UPLOADED
+  DOCUMENT_GENERATED
+  EMAIL_SENT
+  CRM_CALLBACK
+  ACCESSED
+  DELETED
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  RETRYING
+}
+
+// =============================================================================
+// ORGANIZATION (Multi-tenant)
+// =============================================================================
+
+model Organization {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  name     String
+  code     String  @unique
+  isActive Boolean @default(true)
+
+  // Branding
+  logoUrl        String?
+  primaryColor   String?
+  secondaryColor String?
+
+  // RGPD Retention (days)
+  photoRetentionDays Int @default(365)
+  pdfRetentionDays   Int @default(3650)
+
+  // Dynamics Integration
+  dynamicsEnabled         Boolean @default(false)
+  dynamicsEndpoint        String?
+  dynamicsClientId        String?
+  dynamicsClientSecretEnc String? // Encrypted
+  dynamicsTenantId        String?
+
+  // Webhook Security
+  webhookHmacSecretEnc String? // Encrypted
+  webhookAllowedIps    String? // Comma-separated CIDR
+
+  // E-Signature (Feature Flag)
+  eSignatureEnabled  Boolean @default(false)
+  eSignatureProvider String? // yousign, docusign
+  eSignatureApiKey   String? // Encrypted
+
+  // Email Settings
+  smtpHost         String?
+  smtpPort         Int?
+  smtpSecure       Boolean @default(false)
+  smtpUser         String?
+  smtpPasswordEnc  String? // Encrypted
+  emailFromAddress String?
+  emailFromName    String?
+
+  // API Keys
+  apiKeys ApiKey[]
+
+  // Relations
+  edlCases   EdlCase[]
+  templates  Template[]
+  properties Property[]
+
+  @@index([code])
+}
+
+model ApiKey {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name         String
+  keyHashedEnc String // Hashed API key
+  lastUsedAt   DateTime?
+  expiresAt    DateTime?
+  isActive     Boolean   @default(true)
+  scopes       String[] // Array of permitted scopes
+
+  @@index([organizationId])
+}
+
+// =============================================================================
+// EDL CASE (Main Entity)
+// =============================================================================
+
+model EdlCase {
+  id        String    @id @default(uuid())
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  // Identifiers
+  caseNumber String
+  type       EdlType
+  status     EdlStatus @default(DRAFT)
+
+  // Scheduling
+  scheduledDate DateTime?
+  completedDate DateTime?
+
+  // Wizard Access
+  accessToken    String   @unique
+  tokenExpiresAt DateTime
+  wizardUrl      String?
+
+  // CRM Integration (JSON for flexibility)
+  crmReference   Json? // { correlationId, contactId, productId, residenceId, residenceName, contractId, opportunityId, externalId }
+  idempotencyKey String? @unique
+
+  // Entry/Exit Comparison
+  entryEdlCaseId String?
+  entryEdlCase   EdlCase?  @relation("EntryExitComparison", fields: [entryEdlCaseId], references: [id])
+  exitEdlCases   EdlCase[] @relation("EntryExitComparison")
+
+  // Template
+  templateId      String?
+  template        Template? @relation(fields: [templateId], references: [id])
+  templateVersion String?
+
+  // Property
+  propertyId String
+  property   Property @relation(fields: [propertyId], references: [id])
+
+  // Global Notes & Reserves
+  generalNotes     String?
+  globalReserves   String?
+  reservesDeadline DateTime?
+
+  // Cleaning (Exit only)
+  cleaningDone   Boolean?
+  cleaningNotes  String?
+  cleaningRating ConditionRating?
+
+  // Finalization
+  finalizedAt  DateTime?
+  finalizedBy  String?
+  finalPdfHash String?
+
+  // CRM Callback Status
+  crmCallbackSent       Boolean   @default(false)
+  crmCallbackSentAt     DateTime?
+  crmCallbackError      String?
+  crmCallbackRetryCount Int       @default(0)
+
+  // Email Status
+  tenantEmailSent Boolean @default(false)
+  ownerEmailSent  Boolean @default(false)
+
+  // Relations
+  parties    Party[]
+  meters     Meter[]
+  keysAccess KeyAccess[]
+  rooms      Room[]
+  media      Media[]
+  signatures Signature[]
+  documents  Document[]
+  auditLogs  AuditLog[]
+  Defect     Defect[]
+
+  @@unique([organizationId, caseNumber])
+  @@index([organizationId])
+  @@index([status])
+  @@index([accessToken])
+  @@index([idempotencyKey])
+  @@index([propertyId])
+}
+
+// =============================================================================
+// PARTIES (Participants)
+// =============================================================================
+
+model Party {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  edlCaseId String
+  edlCase   EdlCase @relation(fields: [edlCaseId], references: [id], onDelete: Cascade)
+
+  role      PartyRole
+  sortOrder Int       @default(0)
+
+  // Identity
+  civility    Civility?
+  firstName   String
+  lastName    String
+  companyName String?
+  birthDate   DateTime?
+
+  // Contact (JSON for full address structure)
+  email   String?
+  phone   String?
+  address Json? // { line1, line2, line3, postalCode, city, country }
+
+  // Presence
+  presence      PartyPresence @default(PRESENT)
+  proxyName     String?
+  proxyDocument String? // Metadata reference
+
+  // CRM Reference
+  crmContactId String?
+
+  // Signature (linked)
+  signatureId String?    @unique
+  signature   Signature? @relation(fields: [signatureId], references: [id])
+
+  @@index([edlCaseId])
+  @@index([role])
+}
+
+// =============================================================================
+// PROPERTY (Dwelling)
+// =============================================================================
+
+model Property {
+  id        String    @id @default(uuid())
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  // Address (JSON for normalization)
+  address Json // { line1, line2, line3, postalCode, city, country, latitude, longitude }
+
+  // Type & Characteristics
+  type          PropertyType
+  surfaceArea   Decimal?     @db.Decimal(10, 2)
+  floor         Int?
+  lotNumber     String?
+  buildingName  String?
+  stairNumber   String?
+  numberOfRooms Int?
+  orientation   String? // N, S, E, W, NE, SE, NW, SW
+
+  // Utilities
+  heatingType      HeatingType?
+  hotWaterType     HotWaterType?
+  ventilationType  String?
+  hasInternet      Boolean?
+  internetProvider String?
+  hasFiber         Boolean?
+
+  // Metering
+  individualWaterMeter       Boolean @default(true)
+  individualElectricityMeter Boolean @default(true)
+  individualGasMeter         Boolean @default(false)
+
+  // Annexes
+  hasCellar     Boolean  @default(false)
+  cellarNumber  String?
+  hasParking    Boolean  @default(false)
+  parkingNumber String?
+  hasGarage     Boolean  @default(false)
+  garageNumber  String?
+  hasBalcony    Boolean  @default(false)
+  balconyArea   Decimal? @db.Decimal(10, 2)
+  hasTerrace    Boolean  @default(false)
+  terraceArea   Decimal? @db.Decimal(10, 2)
+  hasGarden     Boolean  @default(false)
+  gardenArea    Decimal? @db.Decimal(10, 2)
+  hasBikeRoom   Boolean  @default(false)
+
+  // General State
+  generalCondition ConditionRating?
+
+  // CRM Reference
+  crmProductId   String?
+  crmResidenceId String?
+
+  // Relations
+  edlCases EdlCase[]
+
+  @@index([organizationId])
+  @@index([crmProductId])
+}
+
+// =============================================================================
+// METERS (Compteurs)
+// =============================================================================
+
+model Meter {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  edlCaseId String
+  edlCase   EdlCase @relation(fields: [edlCaseId], references: [id], onDelete: Cascade)
+
+  type        MeterType
+  meterNumber String?
+  indexValue  Decimal   @db.Decimal(12, 3)
+  unit        String    @default("kWh")
+  readingDate DateTime  @default(now())
+  comment     String?
+
+  // Photo
+  photoMediaId String?
+  photoMedia   Media?  @relation(fields: [photoMediaId], references: [id])
+
+  sortOrder Int @default(0)
+
+  @@index([edlCaseId])
+}
+
+// =============================================================================
+// KEYS & ACCESS DEVICES
+// =============================================================================
+
+model KeyAccess {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  edlCaseId String
+  edlCase   EdlCase @relation(fields: [edlCaseId], references: [id], onDelete: Cascade)
+
+  type        AccessDeviceType
+  description String
+  quantity    Int              @default(1)
+  condition   ConditionRating  @default(GOOD)
+  comment     String?
+
+  // Photo
+  photoMediaId String?
+  photoMedia   Media?  @relation(fields: [photoMediaId], references: [id])
+
+  sortOrder Int @default(0)
+
+  @@index([edlCaseId])
+}
+
+// =============================================================================
+// ROOMS
+// =============================================================================
+
+model Room {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  edlCaseId String
+  edlCase   EdlCase @relation(fields: [edlCaseId], references: [id], onDelete: Cascade)
+
+  type      RoomType
+  name      String // "Chambre 1", "Cuisine", etc.
+  sortOrder Int      @default(0)
+
+  // Overall Ratings
+  overallCondition  ConditionRating?
+  cleanlinessRating ConditionRating?
+  generalNotes      String?
+
+  // Relations
+  elements  RoomElement[]
+  equipment Equipment[]
+  defects   Defect[]
+  photos    Media[]       @relation("RoomPhotos")
+
+  @@index([edlCaseId])
+}
+
+// =============================================================================
+// ROOM ELEMENTS (Sol, Murs, Plafond, etc.)
+// =============================================================================
+
+model RoomElement {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  roomId String
+  room   Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  type        ElementType
+  material    String? // Parquet, carrelage, peinture...
+  color       String?
+  condition   ConditionRating @default(GOOD)
+  description String?
+
+  sortOrder Int @default(0)
+
+  // Relations
+  defects Defect[]
+
+  @@index([roomId])
+}
+
+// =============================================================================
+// EQUIPMENT (Électroménager, fixtures)
+// =============================================================================
+
+model Equipment {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  roomId String
+  room   Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  name         String // Four, Réfrigérateur, etc.
+  category     String? // Électroménager, Plomberie, etc.
+  brand        String?
+  model        String?
+  serialNumber String?
+
+  condition ConditionRating @default(GOOD)
+  isWorking Boolean         @default(true)
+  comment   String?
+  tags      String[]
+
+  sortOrder Int @default(0)
+
+  // Relations
+  defects Defect[]
+  photos  Media[]  @relation("EquipmentPhotos")
+
+  @@index([roomId])
+}
+
+// =============================================================================
+// DEFECTS
+// =============================================================================
+
+model Defect {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  edlCaseId String
+  edlCase   EdlCase @relation(fields: [edlCaseId], references: [id], onDelete: Cascade)
+
+  // Location (one of these)
+  roomId        String?
+  room          Room?        @relation(fields: [roomId], references: [id])
+  roomElementId String?
+  roomElement   RoomElement? @relation(fields: [roomElementId], references: [id])
+  equipmentId   String?
+  equipment     Equipment?   @relation(fields: [equipmentId], references: [id])
+
+  // Defect Details
+  type            DefectType
+  severity        DefectSeverity
+  category        DefectCategory @default(AESTHETIC)
+  description     String
+  preciseLocation String? // "Mur nord, à droite de la fenêtre"
+
+  // Responsibility
+  responsibility        DefectResponsibility @default(UNDETERMINED)
+  responsibilityComment String?
+
+  // Cost Estimate (optional)
+  estimatedCost Decimal? @db.Decimal(10, 2)
+  currency      String?  @default("EUR")
+
+  // Tags
+  tags String[]
+
+  // Comparison with Entry
+  existedAtEntry  Boolean @default(false)
+  entryDefectId   String?
+  comparisonNotes String?
+
+  sortOrder Int @default(0)
+
+  // Relations
+  photos Media[] @relation("DefectPhotos")
+
+  @@index([edlCaseId])
+  @@index([roomId])
+  @@index([severity])
+}
+
+// =============================================================================
+// MEDIA (Photos, Documents)
+// =============================================================================
+
+model Media {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  edlCaseId String
+  edlCase   EdlCase @relation(fields: [edlCaseId], references: [id], onDelete: Cascade)
+
+  category      MediaCategory
+  fileName      String
+  mimeType      String
+  fileSize      Int
+  storagePath   String
+  thumbnailPath String?
+
+  // Integrity
+  sha256Hash String
+
+  // Upload Status
+  isUploaded  Boolean   @default(false)
+  isConfirmed Boolean   @default(false)
+  uploadedAt  DateTime?
+
+  // Photo Metadata
+  takenAt      DateTime?
+  exifStripped Boolean   @default(false)
+  width        Int?
+  height       Int?
+
+  // Associations
+  roomId      String?
+  room        Room?      @relation("RoomPhotos", fields: [roomId], references: [id])
+  defectId    String?
+  defect      Defect?    @relation("DefectPhotos", fields: [defectId], references: [id])
+  equipmentId String?
+  equipment   Equipment? @relation("EquipmentPhotos", fields: [equipmentId], references: [id])
+
+  description String?
+  sortOrder   Int     @default(0)
+
+  // Reverse relations for meters/keys
+  meterPhotos     Meter[]
+  keyAccessPhotos KeyAccess[]
+
+  @@index([edlCaseId])
+  @@index([category])
+  @@index([sha256Hash])
+}
+
+// =============================================================================
+// SIGNATURES
+// =============================================================================
+
+model Signature {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  edlCaseId String
+  edlCase   EdlCase @relation(fields: [edlCaseId], references: [id], onDelete: Cascade)
+
+  type SignatureType
+
+  // Canvas Signature
+  signatureData      String? // Base64 PNG or SVG path
+  signatureImagePath String?
+
+  // E-Signature
+  eSignatureTransactionId String?
+  eSignatureStatus        String?
+
+  // Proof Data (JSON)
+  proof Json // { timestamp, ipAddress, userAgent, consentTextVersion, consentText, geolocationLat, geolocationLon, signatureHash }
+
+  isValid Boolean @default(true)
+  comment String?
+
+  // Linked Party
+  party Party?
+
+  @@index([edlCaseId])
+}
+
+// =============================================================================
+// DOCUMENTS (Generated PDFs)
+// =============================================================================
+
+model Document {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  edlCaseId String
+  edlCase   EdlCase @relation(fields: [edlCaseId], references: [id], onDelete: Cascade)
+
+  type        DocumentType
+  fileName    String
+  mimeType    String       @default("application/pdf")
+  fileSize    Int
+  storagePath String
+
+  // Integrity
+  sha256Hash String
+
+  // Version
+  version         Int      @default(1)
+  templateVersion String?
+  generatedAt     DateTime @default(now())
+  generatedBy     String?
+
+  // Email Delivery
+  sentToTenant   Boolean   @default(false)
+  sentToTenantAt DateTime?
+  sentToOwner    Boolean   @default(false)
+  sentToOwnerAt  DateTime?
+
+  // CRM Sync
+  uploadedToCrm   Boolean   @default(false)
+  uploadedToCrmAt DateTime?
+  crmDocumentId   String?
+
+  @@index([edlCaseId])
+  @@index([type])
+}
+
+// =============================================================================
+// AUDIT LOG
+// =============================================================================
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  edlCaseId String
+  edlCase   EdlCase @relation(fields: [edlCaseId], references: [id], onDelete: Cascade)
+
+  action     AuditAction
+  entityType String?
+  entityId   String?
+  fieldName  String?
+  oldValue   String?
+  newValue   String?
+
+  // Diff for complex changes
+  diff Json?
+
+  // User info
+  userId    String?
+  userName  String?
+  ipAddress String?
+  userAgent String?
+
+  correlationId  String?
+  additionalData Json?
+
+  @@index([edlCaseId])
+  @@index([createdAt])
+  @@index([action])
+  @@index([correlationId])
+}
+
+// =============================================================================
+// TEMPLATES (Room/Checklist configurations)
+// =============================================================================
+
+model Template {
+  id        String    @id @default(uuid())
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  name      String
+  version   String  @default("1.0")
+  isDefault Boolean @default(false)
+  isActive  Boolean @default(true)
+
+  // Scoping
+  residenceId  String?
+  propertyType PropertyType?
+
+  // Template Content (JSON)
+  roomsDefinition      Json @default("[]") // Array of room templates
+  checklistsDefinition Json @default("[]") // Array of checklist items
+  equipmentDefinition  Json @default("[]") // Array of default equipment
+
+  // PDF Template
+  headerHtml String?
+  footerHtml String?
+  customCss  String?
+
+  // Relations
+  edlCases EdlCase[]
+
+  @@index([organizationId])
+  @@index([isDefault])
+}
+
+// =============================================================================
+// JOB LOGS (for tracking background jobs)
+// =============================================================================
+
+model JobLog {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  jobType String // pdf-generation, email-send, crm-callback, media-cleanup
+  jobId   String // BullMQ job ID
+  status  JobStatus @default(PENDING)
+
+  // Context
+  edlCaseId String?
+  entityId  String?
+
+  // Execution
+  startedAt   DateTime?
+  completedAt DateTime?
+  attempts    Int       @default(0)
+  error       String?
+  result      Json?
+
+  @@index([jobType])
+  @@index([status])
+  @@index([edlCaseId])
+}

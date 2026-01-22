@@ -1,0 +1,27 @@
+{
+    "name": "edl-monorepo",
+    "private": true,
+    "packageManager": "pnpm@8.15.0",
+    "engines": {
+        "node": ">=20.0.0"
+    },
+    "scripts": {
+        "dev": "turbo dev",
+        "build": "turbo build",
+        "lint": "turbo lint",
+        "typecheck": "turbo typecheck",
+        "test": "turbo test",
+        "db:generate": "pnpm --filter @edl/database generate",
+        "db:push": "pnpm --filter @edl/database db:push",
+        "db:migrate": "pnpm --filter @edl/database migrate:dev",
+        "db:seed": "pnpm --filter @edl/database seed",
+        "docker:up": "docker compose up -d",
+        "docker:down": "docker compose down",
+        "clean": "turbo clean && rm -rf node_modules"
+    },
+    "devDependencies": {
+        "@types/node": "^20.11.0",
+        "turbo": "^2.0.0",
+        "typescript": "^5.3.3"
+    }
+}
